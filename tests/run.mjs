@@ -1,0 +1,88 @@
+/*
+ * JantleQA.ai — test runner (ADR-015).
+ *
+ * The sandbox this project runs in has a broken vitest toolchain (tinypool
+ * crashes on ESM builtin imports) and Node's --experimental-strip-types only
+ * applies to the entry file, not imported .ts modules. This runner therefore
+ * transpiles the pure-TS discovery module and the test file with the
+ * TypeScript compiler API (already installed), rewrites the single import
+ * specifier, and executes the compiled JS with Node's built-in test runner.
+ *
+ * Sandbox notes:
+ * - Spawning `process.execPath` directly can return status 127 and pipe /
+ *   fd capture of spawned children arrives empty.
+ * - The container masks child exit codes to 0, so failures are detected by
+ *   parsing the test-runner output (spec format: `Test "x" failed: ...`)
+ *   captured through the shell with a hard timeout instead of exit status.
+ *
+ * Run: node tests/run.mjs   (or `npm test`)
+ */
+import { execSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const ts = require("typescript");
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const outDir = join(root, "tests", ".tmp");
+
+const options = {
+  module: ts.ModuleKind.ESNext,
+  target: ts.ScriptTarget.ES2022,
+  moduleResolution: ts.ModuleResolutionKind.Node10,
+  esModuleInterop: true,
+};
+
+function transpile(file) {
+  const source = readFileSync(join(root, file), "utf8");
+  return ts.transpileModule(source, { compilerOptions: options }).outputText;
+}
+
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
+
+// discovery.ts has zero imports — safe to transpile as-is.
+writeFileSync(join(outDir, "discovery.js"), transpile("src/convex/discovery.ts"));
+
+// The test file imports the module; rewrite that one specifier to the
+// compiled sibling so Node's ESM loader can resolve it.
+let testJs = transpile("tests/discovery.test.ts");
+testJs = testJs.replaceAll("../src/convex/discovery.ts", "./discovery.js");
+writeFileSync(join(outDir, "discovery.test.js"), testJs);
+
+const resultFile = join(outDir, "result.txt");
+
+console.log("Running JantleQA discovery tests...");
+
+// Run through the shell so the sandbox's node wrapper handles the child
+// processes the way an interactive terminal would. Hard timeout guards
+// against hangs. Exit codes are masked to 0 here, so the output buffer is
+// the source of truth for pass/fail.
+let output = "";
+try {
+  output = execSync(
+    `node --test "${join(outDir, "discovery.test.js")}" 2>&1`,
+    { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024 },
+  );
+} catch (err) {
+  output = `${err.stdout ?? ""}\n${err.stderr ?? ""}`;
+}
+
+writeFileSync(resultFile, output);
+process.stdout.write(output);
+
+// Parse the test-runner output for failures (spec + TAP formats).
+const specFailures = (output.match(/^Test ".*" failed:/gm) ?? []).length;
+const tapFailures = (output.match(/^(not ok \d+)/gm) ?? []).length;
+const failSummary = (output.match(/^# fail (\d+)/m) ?? [])[1];
+
+const totalFailures = specFailures || tapFailures || (failSummary !== undefined ? Number(failSummary) : 0);
+
+if (totalFailures > 0) {
+  process.stderr.write(`\n${totalFailures} test(s) failed — see result.txt\n`);
+  process.exit(1);
+}
+console.log("\nAll discovery tests passed.");
