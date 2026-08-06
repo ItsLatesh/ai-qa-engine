@@ -7,7 +7,7 @@
  * form POST and a session-authenticated page fetch.
  *
  * Usage:
- *   node tests/run.mjs        # regenerates tests/.tmp/discovery.js first
+ *   node tests/run.mjs        # regenerates tests/.tmp/*.js first
  *   ORANGEHRM_USERNAME=Admin ORANGEHRM_PASSWORD=admin123 node tests/site-check.mjs
  */
 
@@ -30,13 +30,13 @@ const check = (name, ok, detail) => {
 console.log(`JantleQA site check — ${LOGIN_URL}`);
 console.log(`credentials source: ${envSource} (user: ${username})\n`);
 
-// Pre-flight: this script needs outbound internet. WebContainer terminals
-// have none, so fail fast with a clear message instead of generic errors.
+// Pre-flight: probe the actual target site (not a generic host). WebContainer
+// terminals have no outbound network, so fail fast with a clear message.
 try {
-  await fetch("https://example.com", { method: "HEAD" });
+  await fetch(BASE + "/web/index.php/auth/login", { method: "HEAD", signal: AbortSignal.timeout(15000) });
 } catch {
   console.error(
-    "✗ no outbound network from this environment — a WebContainer terminal cannot reach the live site.\n" +
+    `✗ cannot reach ${BASE} from this environment — a WebContainer terminal has no outbound network.\n` +
       "  Run this script on a machine / CI runner with internet access, or trigger the scan from the\n" +
       "  console instead: the deployed Convex action runs in the cloud and performs the crawl + login there.",
   );
@@ -47,6 +47,7 @@ try {
 try {
   const { extractMeta, extractComponents, extractForms, extractButtons, extractNavigation, extractHeadings } =
     await import("/project/tests/.tmp/discovery.js");
+  const { htmlToMarkdown } = await import("/project/tests/.tmp/markdown.js");
 
   // 1. Reachability + extraction
   const res = await fetch(LOGIN_URL, {
@@ -74,6 +75,10 @@ try {
 
   const h = extractHeadings(html);
   check("headings extraction", h.h1 > 0 || h.h2 > 0, JSON.stringify({ h1: h.h1, h2: h.h2, headline: h.headline }));
+
+  // 1b. Firecrawl-style Markdown conversion of the live page.
+  const md = htmlToMarkdown(html, LOGIN_URL);
+  check("markdown conversion (Firecrawl)", md.length > 50 && /^\S/m.test(md), `${md.length} chars · first 80: ${JSON.stringify(md.slice(0, 80))}`);
   console.log("");
 } catch (err) {
   check("engine extraction", false, String(err));

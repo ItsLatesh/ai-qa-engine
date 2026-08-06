@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { analyzePage, attrValue, decodeEntities, extractButtons, extractComponents, extractForms, extractHeadings, extractLinks, extractMeta, extractNavigation, extractTables, isInternal, normalizeUrl, textContent, } from "./discovery.js";
+import { htmlToMarkdown } from "./markdown.js";
+import { contentFingerprint, extractCodeBlocks, extractImages, validateSeo, } from "./quality.js";
 /* ------------------------------------------------------------------ */
 /* URL handling (FR-005)                                               */
 /* ------------------------------------------------------------------ */
@@ -206,6 +208,98 @@ describe("extractHeadings", () => {
         assert.equal(h.h2, 2);
         assert.equal(h.h3, 1);
         assert.equal(h.headline, "Welcome");
+    });
+});
+/* ------------------------------------------------------------------ */
+/* Markdown conversion (Firecrawl responsibility)                      */
+/* ------------------------------------------------------------------ */
+describe("htmlToMarkdown", () => {
+    it("converts headings, links and emphasis", () => {
+        const md = htmlToMarkdown(`<h1>Auth</h1><p>Use <strong>OAuth2</strong> with <a href="/login">this link</a>.</p>`, "https://docs.example.com/");
+        assert.ok(md.includes("# Auth"));
+        assert.ok(md.includes("**OAuth2**"));
+        assert.ok(md.includes("[this link](https://docs.example.com/login)"));
+    });
+    it("renders fenced code blocks and inline code", () => {
+        const md = htmlToMarkdown(`<pre>GET /users</pre><p>Use <code>npm i</code>.</p>`);
+        assert.ok(md.includes("```\nGET /users\n```"));
+        assert.ok(md.includes("`npm i`"));
+    });
+    it("renders GFM tables", () => {
+        const md = htmlToMarkdown(`<table><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Pro</td><td>$20</td></tr></tbody></table>`);
+        assert.ok(md.includes("| Plan | Price |"));
+        assert.ok(md.includes("| Pro | $20 |"));
+        assert.ok(md.includes("| --- |"));
+    });
+    it("drops scripts, styles and comments", () => {
+        const md = htmlToMarkdown(`<script>alert(1)</script><style>.x{}</style><h2>Title</h2><!-- c -->`);
+        assert.ok(!md.includes("alert(1)"));
+        assert.ok(!md.includes(".x{}"));
+        assert.ok(md.includes("## Title"));
+    });
+    it("renders images with resolved URLs", () => {
+        const md = htmlToMarkdown(`<img src="/logo.png" alt="Logo">`, "https://docs.example.com/");
+        assert.ok(md.includes("![Logo](https://docs.example.com/logo.png)"));
+    });
+});
+/* ------------------------------------------------------------------ */
+/* Quality: images, code blocks, SEO, fingerprints (Crawl4AI resp.)    */
+/* ------------------------------------------------------------------ */
+describe("extractImages", () => {
+    it("collects images with alt, kind and resolved URL", () => {
+        const imgs = extractImages(`<img src="/logo.png" alt="Logo"><img src="shot.webp" class="screenshot"><img src="data:image/png;base64,xx">`, "https://example.com/");
+        assert.equal(imgs.length, 3);
+        assert.equal(imgs[0].kind, "logo");
+        assert.equal(imgs[0].url, "https://example.com/logo.png");
+        assert.equal(imgs[1].kind, "screenshot");
+        assert.equal(imgs[2].kind, "content");
+    });
+});
+describe("extractCodeBlocks", () => {
+    it("detects languages and inline vs block", () => {
+        const blocks = extractCodeBlocks(`<pre><code class="language-python">print(1)</code></pre><p><code>inline</code></p>`);
+        assert.equal(blocks.length, 2);
+        assert.equal(blocks[0].language, "python");
+        assert.equal(blocks[0].inline, false);
+        assert.equal(blocks[1].language, null);
+        assert.equal(blocks[1].inline, true);
+    });
+});
+describe("validateSeo", () => {
+    it("scores a well-formed page highly", () => {
+        const seo = validateSeo(`<html lang="en"><head><title>A Full and Useful Page Title</title>
+        <meta name="description" content="A sufficiently long meta description for search engines to work with.">
+        <link rel="canonical" href="https://example.com/"></head>
+        <body><h1>Main heading</h1><img src="a.png" alt="ok"></body></html>`);
+        assert.equal(seo.title, "A Full and Useful Page Title");
+        assert.equal(seo.h1Count, 1);
+        assert.equal(seo.hasCanonical, true);
+        assert.equal(seo.missingAltImages, 0);
+        assert.equal(seo.issues.length, 0);
+        assert.equal(seo.score, 100);
+    });
+    it("flags missing title, description, canonical and alt text", () => {
+        const seo = validateSeo(`<body><img src="a.png"></body>`);
+        assert.ok(seo.issues.some((i) => i.includes("title")));
+        assert.ok(seo.issues.some((i) => i.includes("description")));
+        assert.ok(seo.issues.some((i) => i.includes("canonical")));
+        assert.ok(seo.issues.some((i) => i.includes("alt")));
+        assert.ok(seo.issues.some((i) => i.includes("H1")));
+        assert.ok(seo.score < 100);
+    });
+    it("captures the h1 snippet", () => {
+        const seo = validateSeo(`<h1> Welcome to Acme </h1>`);
+        assert.equal(seo.h1Snippet, "Welcome to Acme");
+        assert.equal(seo.h1Count, 1);
+    });
+});
+describe("contentFingerprint", () => {
+    it("produces identical hashes for identical content", () => {
+        const html = `<html><body><p>Hello world</p></body></html>`;
+        assert.equal(contentFingerprint(html).hash, contentFingerprint(`<html><body><div>Hello world</div></body></html>`).hash);
+    });
+    it("produces different hashes for different content", () => {
+        assert.notEqual(contentFingerprint("<p>Alpha</p>").hash, contentFingerprint("<p>Beta</p>").hash);
     });
 });
 /* ------------------------------------------------------------------ */

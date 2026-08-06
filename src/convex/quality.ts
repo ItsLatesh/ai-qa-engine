@@ -100,7 +100,14 @@ export function extractCodeBlocks(html: string): CodeBlock[] {
     const tagType = m[1].toLowerCase();
     const attrs = m[2];
     const body = m[3];
-    const lang = /class\s*=\s*["'][^"']*(?:language|lang)[-"]([\w+-]+)/i.exec(attrs)?.[1] ?? null;
+    let lang = /class\s*=\s*["'][^"']*(?:language|lang)[-"]([\w+-]+)/i.exec(attrs)?.[1] ?? null;
+    // Real-world highlighter markup puts the language class on a nested
+    // <code class="language-*"> inside a <pre> wrapper — propagate it.
+    if (lang === null && tagType === "pre") {
+      lang =
+        /<(?:code|pre)\b[^>]*class\s*=\s*["'][^"']*(?:language|lang)[-"]([\w+-]+)/i.exec(body)?.[1] ??
+        null;
+    }
     blocks.push({
       language: lang,
       code: decode(body.replace(/<[^>]+>/g, "")).replace(/\s+$/g, "").slice(0, 1500),
@@ -144,6 +151,16 @@ function localMeta(html: string): Record<string, string> {
     const key = attr(tag, "name") ?? attr(tag, "property") ?? attr(tag, "http-equiv");
     const content = attr(tag, "content");
     if (key && content !== null && !(key in meta)) meta[key] = content.slice(0, 400);
+  }
+  // Canonical URLs live in <link rel="canonical" href="...">, not <meta>.
+  const linkRe = /<link\b[^>]*>/gi;
+  let lm: RegExpExecArray | null;
+  while ((lm = linkRe.exec(html))) {
+    const rel = attr(lm[0], "rel");
+    if (rel && rel.toLowerCase().includes("canonical") && !("canonical" in meta)) {
+      const href = attr(lm[0], "href");
+      if (href) meta.canonical = href.slice(0, 400);
+    }
   }
   return meta;
 }

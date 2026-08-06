@@ -4,9 +4,10 @@
  * The sandbox this project runs in has a broken vitest toolchain (tinypool
  * crashes on ESM builtin imports) and Node's --experimental-strip-types only
  * applies to the entry file, not imported .ts modules. This runner therefore
- * transpiles the pure-TS discovery module and the test file with the
- * TypeScript compiler API (already installed), rewrites the single import
- * specifier, and executes the compiled JS with Node's built-in test runner.
+ * transpiles the pure-TS engine modules (discovery / markdown / quality) and
+ * the test file with the TypeScript compiler API (already installed), rewrites
+ * the import specifiers, and executes the compiled JS with Node's built-in
+ * test runner.
  *
  * Sandbox notes:
  * - Spawning `process.execPath` directly can return status 127 and pipe /
@@ -44,13 +45,22 @@ function transpile(file) {
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-// discovery.ts has zero imports — safe to transpile as-is.
-writeFileSync(join(outDir, "discovery.js"), transpile("src/convex/discovery.ts"));
+// Engine modules are import-free — safe to transpile as-is.
+const modules = [
+  { src: "src/convex/discovery.ts", out: "discovery.js" },
+  { src: "src/convex/markdown.ts", out: "markdown.js" },
+  { src: "src/convex/quality.ts", out: "quality.js" },
+];
+for (const m of modules) {
+  writeFileSync(join(outDir, m.out), transpile(m.src));
+}
 
-// The test file imports the module; rewrite that one specifier to the
-// compiled sibling so Node's ESM loader can resolve it.
+// The test file imports the modules; rewrite those specifiers to the
+// compiled siblings so Node's ESM loader can resolve them.
 let testJs = transpile("tests/discovery.test.ts");
 testJs = testJs.replaceAll("../src/convex/discovery.ts", "./discovery.js");
+testJs = testJs.replaceAll("../src/convex/markdown.ts", "./markdown.js");
+testJs = testJs.replaceAll("../src/convex/quality.ts", "./quality.js");
 writeFileSync(join(outDir, "discovery.test.js"), testJs);
 
 const resultFile = join(outDir, "result.txt");

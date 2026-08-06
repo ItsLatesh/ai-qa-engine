@@ -460,7 +460,7 @@ export const runCrawl = action({
       "seo": pages.map((p) => ({ url: p.url, seo: p.seo })),
       "images": pages.map((p) => ({ url: p.url, images: p.images ?? [] })),
       "code-blocks": pages.map((p) => ({ url: p.url, codeBlocks: p.codeBlocks ?? [] })),
-      "sitemap": pages.map((p) => p.url),
+      "sitemap-urls": pages.map((p) => p.url),
       "flow-seeds": [...flowSeeds],
       "broken-links": brokenLinks,
       "duplicates": duplicates,
