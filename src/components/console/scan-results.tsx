@@ -21,6 +21,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 import { StatusDot, TerminalWindow } from "@/components/terminal";
+import { casesToCsv, regenerateAllCases } from "@/lib/test-case-export";
 import { cn } from "@/lib/utils";
 
 type Scan = Doc<"scans">;
@@ -48,6 +49,17 @@ interface PlaywrightArtifact {
 interface ReportArtifact {
   headline: string;
   blocks: { title: string; detail: string }[];
+}
+
+interface TestCaseStats {
+  page: string;
+  target: number;
+  generated: number;
+  structural: number;
+  interactions: number;
+  responsive: number;
+  resilience: number;
+  matrix: number;
 }
 
 interface AppMapEntry {
@@ -86,6 +98,8 @@ interface Artifacts {
   };
   report?: ReportArtifact;
   "test-cases"?: TestCaseArtifact[];
+  "test-cases-total"?: number;
+  "test-cases-stats"?: TestCaseStats[];
   "playwright-draft"?: PlaywrightArtifact;
   "application-map"?: AppMapEntry[];
   "seo"?: SeoEntry[];
@@ -151,7 +165,10 @@ function toMarkdownReport(scan: Scan, art: Artifacts): string {
     }
   }
   if (art["test-cases"]?.length) {
-    lines.push(`## Generated test cases (${art["test-cases"].length})`);
+    const total = art["test-cases-total"] ?? art["test-cases"].length;
+    lines.push(
+      `## Generated test cases (${art["test-cases"].length} sampled of ${total} total — capacity floor 1,000 · cap 2,000 per page)`,
+    );
     lines.push("");
     for (const tc of art["test-cases"]) {
       lines.push(`### ${tc.id} — ${tc.title}`);
@@ -232,6 +249,8 @@ export function ScanResults({ scan }: { scan: Scan }) {
 
   const summary = art?.summary;
   const testCases = art?.["test-cases"] ?? [];
+  const tcTotal = art?.["test-cases-total"] ?? testCases.length;
+  const tcStats = art?.["test-cases-stats"] ?? [];
   const pw = art?.["playwright-draft"];
   const appMap = art?.["application-map"] ?? [];
   const seo = art?.["seo"] ?? [];
@@ -251,6 +270,32 @@ export function ScanResults({ scan }: { scan: Scan }) {
   const exportPlaywright = () => {
     if (!pw) return;
     downloadText(`${host}-playwright-draft.spec.ts`, toPlaywrightFile(scan, art ?? {}), "text/plain");
+  };
+  const exportFullCsv = () => {
+    if (!art) return;
+    const { cases } = regenerateAllCases(art);
+    downloadText(
+      `${host}-test-cases-full-${scan._id.slice(-6)}.csv`,
+      casesToCsv(cases),
+      "text/csv;charset=utf-8",
+    );
+  };
+  const exportFullJson = () => {
+    if (!art) return;
+    const { cases, pages } = regenerateAllCases(art);
+    downloadText(
+      `${host}-test-cases-full-${scan._id.slice(-6)}.json`,
+      JSON.stringify(
+        {
+          scan: { id: scan._id, targetUrl: scan.targetUrl, startedAt: scan.startedAt },
+          capacity: { floorPerPage: 1000, capPerPage: 2000, pages, total: cases.length },
+          testCases: cases,
+        },
+        null,
+        2,
+      ),
+      "application/json",
+    );
   };
 
   if (!art || scan.status !== "completed") {
@@ -274,7 +319,7 @@ export function ScanResults({ scan }: { scan: Scan }) {
         <div className="grid grid-cols-3 gap-px overflow-hidden rounded border border-term-line bg-term-line sm:grid-cols-6">
           {[
             { label: "pages", value: summary?.pages ?? 0 },
-            { label: "test cases", value: summary?.testCases ?? 0 },
+            { label: "test cases", value: tcTotal.toLocaleString() },
             { label: "coverage", value: `${summary?.coveragePct ?? 0}%` },
             { label: "risk", value: summary?.riskScore ?? 0 },
             { label: "broken", value: summary?.brokenLinks ?? 0 },
@@ -326,6 +371,28 @@ export function ScanResults({ scan }: { scan: Scan }) {
           >
             <FileText className="size-3.5" /> report.md
           </Button>
+          {tcTotal > 0 && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={exportFullCsv}
+                className="gap-1.5 rounded border-term-green/50 bg-term-green-wash/40 text-[11px] text-term-green hover:bg-term-green-wash"
+              >
+                <Download className="size-3.5" /> ALL test-cases ({tcTotal.toLocaleString()}) .csv
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={exportFullJson}
+                className="gap-1.5 rounded border-term-green/50 bg-term-green-wash/40 text-[11px] text-term-green hover:bg-term-green-wash"
+              >
+                <FileJson className="size-3.5" /> ALL test-cases .json
+              </Button>
+            </>
+          )}
           {(pw?.specs.length ?? 0) > 0 && (
             <Button
               type="button"
@@ -343,7 +410,7 @@ export function ScanResults({ scan }: { scan: Scan }) {
         <Tabs defaultValue="cases" className="w-full">
           <TabsList className="h-auto flex-wrap gap-1 rounded border border-term-line bg-term-soft/60 p-1">
             <TabsTrigger value="cases" className="gap-1 rounded font-mono text-[11px] data-[state=active]:bg-term-green-wash data-[state=active]:text-term-green">
-              <FlaskConical className="size-3" /> test cases ({testCases.length})
+              <FlaskConical className="size-3" /> test cases ({tcTotal.toLocaleString()})
             </TabsTrigger>
             <TabsTrigger value="automation" className="gap-1 rounded font-mono text-[11px] data-[state=active]:bg-term-green-wash data-[state=active]:text-term-green">
               <FileCode2 className="size-3" /> playwright ({pw?.specs.length ?? 0})
@@ -361,6 +428,19 @@ export function ScanResults({ scan }: { scan: Scan }) {
 
           {/* Test cases */}
           <TabsContent value="cases" className="mt-3">
+            {tcTotal > testCases.length && (
+              <p className="mb-2 rounded border border-term-line bg-term-soft/50 px-3 py-2 text-[11px] leading-relaxed text-term-muted">
+                showing first {testCases.length} of{" "}
+                <span className="text-term-green">{tcTotal.toLocaleString()}</span> generated cases —
+                use “ALL test-cases” above to download the complete set
+                {tcStats.length > 0 && (
+                  <>
+                    {" "}· per page: {tcStats.slice(0, 4).map((s) => s.generated.toLocaleString()).join(", ")}
+                    {tcStats.length > 4 ? ", …" : ""} (capacity floor 1,000 · cap 2,000 per page)
+                  </>
+                )}
+              </p>
+            )}
             {testCases.length === 0 ? (
               <p className="px-1 py-6 text-center text-[12px] text-term-muted">
                 no test cases derived from this run.
