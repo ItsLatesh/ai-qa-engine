@@ -512,6 +512,10 @@ export const runCrawl = action({
       "duplicates": duplicates,
       "forms": pages.flatMap((p) => p.forms.map((f) => ({ page: p.url, ...f }))).slice(0, 50),
       "tables": pages.flatMap((p) => p.tables.map((t) => ({ page: p.url, ...t }))).slice(0, 50),
+      // Exact generator inputs for the full-volume client-side export
+      // (parity: regenerating from this snapshot reproduces every case id
+      // the engine produced) — compact enough for the 1MB doc limit.
+      "gen-pages": genPages,
       // Capacity contract: 1,000–2,000 cases per page are generated; the
       // persisted artifact keeps a representative slice + the total and
       // per-page stats so the document stays under the 1MB doc limit.
