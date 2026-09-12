@@ -36,8 +36,9 @@ import {
  * markdown.ts, quality.ts and testgen.ts. The engine understands a web
  * application from a QA perspective: pages, navigation, components, forms,
  * tables, metadata, Markdown, SEO, images, code blocks, broken links,
- * duplicate content — then derives test cases, Playwright automation drafts
- * and a summary report (Phase 2 generators, ADR-006 artifact-first).
+ * duplicate content — then derives test cases (capacity contract:
+ * 1,000–2,000 per page), Playwright automation drafts and a summary
+ * report (ADR-006 artifact-first).
  */
 
 const DEFAULT_MAX_PAGES = 30;
@@ -208,6 +209,7 @@ export const runCrawl = action({
 
     push(`seed ${origin} · depth 0 · queue 1`);
     push(`config: maxDepth ${maxDepth} · maxPages ${maxPages} · workers ${workers}`);
+    push("capacity: 1,000–2,000 test cases per page (deterministic generators)");
     push("screenshots: skipped — headless renderer unavailable in sandbox");
 
     // robots.txt + sitemap.xml probes (Crawl4AI-style sitemap validation).
@@ -413,6 +415,12 @@ export const runCrawl = action({
     if (brokenLinks.length > 0) issues.push(`${brokenLinks.length} broken or unreachable link(s)`);
 
     // ---- Phase 2 generators (deterministic, artifact-first) ----
+    // Interactive-element count feeds the per-page capacity target.
+    const interactiveOf = (p: (typeof pages)[number]): number =>
+      (Number(p.components.buttons) || 0) +
+      (Number(p.components.inputs) || 0) +
+      (Number(p.components.selects) || 0) +
+      (Number(p.components.textareas) || 0);
     const genPages: DiscoveryPage[] = pages.map((p) => ({
       url: p.url,
       title: p.title,
@@ -424,8 +432,10 @@ export const runCrawl = action({
       forms: p.forms as unknown as DiscoveryForm[],
       tables: p.tables as unknown as DiscoveryPage["tables"],
       navigation: p.navigation,
+      interactive: interactiveOf(p),
     }));
-    const generatedCases = generateTestCases(genPages);
+    const { cases: generatedCases, stats: genStats } = generateTestCases(genPages);
+    const generatedTotal = generatedCases.length;
     const playwrightDraft = generatePlaywrightDraft(genPages);
     const report = generateReport({
       pages: genPages,
@@ -437,8 +447,8 @@ export const runCrawl = action({
 
     // Keep a numeric metric in sync with the structured cases.
     const testCases =
-      generatedCases.length > 0
-        ? generatedCases.length
+      generatedTotal > 0
+        ? generatedTotal
         : totalForms * 4 +
           totalTables * 2 +
           Math.round(totalButtons / 3) +
@@ -503,7 +513,12 @@ export const runCrawl = action({
       "duplicates": duplicates,
       "forms": pages.flatMap((p) => p.forms.map((f) => ({ page: p.url, ...f }))).slice(0, 50),
       "tables": pages.flatMap((p) => p.tables.map((t) => ({ page: p.url, ...t }))).slice(0, 50),
-      "test-cases": generatedCases,
+      // Capacity contract: 1,000–2,000 cases per page are generated; the
+      // persisted artifact keeps a representative slice + the total and
+      // per-page stats so the document stays under the 1MB doc limit.
+      "test-cases": generatedCases.slice(0, 200),
+      "test-cases-total": generatedTotal,
+      "test-cases-stats": genStats,
       "playwright-draft": playwrightDraft,
       "report": report,
       "issues": issues,
@@ -515,6 +530,12 @@ export const runCrawl = action({
         (brokenLinks.length > 0 ? ` · ${brokenLinks.length} broken links` : "") +
         (duplicates.length > 0 ? ` · ${duplicates.length} duplicates` : "") +
         (avgSeoScore > 0 ? ` · avg SEO ${avgSeoScore}` : ""),
+    );
+    push(
+      `capacity: ${generatedTotal} cases generated (${genStats
+        .map((s) => s.generated)
+        .slice(0, 5)
+        .join(", ")}${genStats.length > 5 ? ", …" : ""}) — floor 1,000 · cap 2,000 per page`,
     );
     push(`playwright draft: ${playwrightDraft.specs.length} spec(s) ready for review`);
     await ctx.runMutation(api.scans.completeScan, {
