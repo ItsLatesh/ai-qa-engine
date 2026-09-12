@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import { motion } from "framer-motion";
 import {
   Boxes,
+  Eye,
   FlaskConical,
   GitBranch,
   LayoutGrid,
@@ -16,6 +17,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { ScanResults } from "@/components/console/scan-results";
 import { ScanRunner } from "@/components/console/scan-runner";
 import { SpecViewer } from "@/components/console/spec-viewer";
 import { SectionHeader, StatusDot, TerminalWindow } from "@/components/terminal";
@@ -71,6 +73,11 @@ export default function Dashboard() {
   const scans = useQuery(api.scans.listScans);
   const deleteScan = useMutation(api.scans.deleteScan);
   const [active, setActive] = useState<string>("overview");
+  const [viewScanId, setViewScanId] = useState<Scan["_id"] | null>(null);
+  const viewScan = useQuery(
+    api.scans.getScan,
+    viewScanId ? { scanId: viewScanId } : "skip",
+  );
 
   const completed = useMemo(() => (scans ?? []).filter((s) => s.status === "completed"), [scans]);
 
@@ -116,6 +123,7 @@ export default function Dashboard() {
   const handleDelete = async (id: Scan["_id"]) => {
     try {
       await deleteScan({ scanId: id });
+      if (viewScanId === id) setViewScanId(null);
       toast.success("Run deleted");
     } catch (err) {
       console.error(err);
@@ -271,7 +279,7 @@ export default function Dashboard() {
                         <TableHead className="text-[10px] uppercase tracking-wider text-term-faint">status</TableHead>
                         <TableHead className="text-right text-[10px] uppercase tracking-wider text-term-faint">cov</TableHead>
                         <TableHead className="text-right text-[10px] uppercase tracking-wider text-term-faint">risk</TableHead>
-                        <TableHead className="w-8" />
+                        <TableHead className="w-16" />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -297,14 +305,33 @@ export default function Dashboard() {
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(scan._id)}
-                              className="rounded p-1 text-term-faint transition-colors hover:text-term-red"
-                              aria-label={`Delete run ${formatTime(scan.startedAt)}`}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
+                            <div className="flex items-center justify-end gap-1">
+                              {scan.status === "completed" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewScanId(scan._id)}
+                                  className={cn(
+                                    "rounded p-1 transition-colors",
+                                    viewScanId === scan._id
+                                      ? "text-term-green"
+                                      : "text-term-faint hover:text-term-green",
+                                  )}
+                                  aria-label={`View artifacts of run ${formatTime(scan.startedAt)}`}
+                                  title="View artifacts"
+                                >
+                                  <Eye className="size-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(scan._id)}
+                                className="rounded p-1 text-term-faint transition-colors hover:text-term-red"
+                                aria-label={`Delete run ${formatTime(scan.startedAt)}`}
+                                title="Delete run"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -313,6 +340,27 @@ export default function Dashboard() {
                 )}
               </TerminalWindow>
             </div>
+
+            {/* ---- Selected run artifacts ---- */}
+            {viewScan && (
+              <div className="mt-6">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <p className="truncate font-mono text-[12px] text-term-muted">
+                    viewing run — {viewScan.targetUrl.replace(/^https?:\/\//, "")}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setViewScanId(null)}
+                    className="rounded border-term-line bg-term-paper/60 text-[11px] text-term-muted hover:bg-term-soft"
+                  >
+                    close
+                  </Button>
+                </div>
+                <ScanResults scan={viewScan} />
+              </div>
+            )}
           </section>
 
           {/* ---- Discovery ---- */}
