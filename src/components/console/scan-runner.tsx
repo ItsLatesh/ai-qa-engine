@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { ChevronDown, Loader2, Play, TerminalSquare } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ScanResults } from "@/components/console/scan-results";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -72,17 +73,23 @@ export function ScanRunner() {
   const [maxPages, setMaxPages] = useState(30);
   const [workers, setWorkers] = useState(4);
   const [runningId, setRunningId] = useState<Id<"scans"> | null>(null);
+  const [lastScanId, setLastScanId] = useState<Id<"scans"> | null>(null);
   const startScan = useMutation(api.scans.startScan);
   const runCrawl = useAction(api.crawl.runCrawl);
   const runningScan = useQuery(
     api.scans.getScan,
     runningId ? { scanId: runningId } : "skip",
   );
+  const lastScan = useQuery(
+    api.scans.getScan,
+    !runningId && lastScanId ? { scanId: lastScanId } : "skip",
+  );
 
   const handleRun = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const url = target.trim();
     if (!url || runningId) return;
+    setLastScanId(null);
     try {
       const scanId = await startScan({ targetUrl: url, maxDepth, maxPages, workers });
       setRunningId(scanId);
@@ -95,6 +102,7 @@ export function ScanRunner() {
         description: `${summary.pages} pages · ${summary.flows} flows · ${summary.testCases} test cases · ${summary.coverage}% coverage`,
       });
       setRunningId(null);
+      setLastScanId(scanId);
       setTarget("");
     } catch (err) {
       console.error(err);
@@ -251,10 +259,16 @@ export function ScanRunner() {
         </div>
       </TerminalWindow>
 
+      {/* ---- Results of the last completed run ---- */}
+      {!runningId && lastScan && lastScan.status === "completed" && (
+        <ScanResults scan={lastScan} />
+      )}
+
       {!runningId && (
         <p className="font-mono text-[11px] text-term-faint">
           tip: runs the real Discovery Engine (PRD Phase 1) — BFS crawl, dedupe, metadata & component
-          extraction. Form-login targets use env credentials (FR-002) set in Keys / API keys.
+          extraction. Form-login targets use env credentials (FR-002) set in Keys / API keys. Completed
+          runs also appear in the overview — open any run to review its artifacts.
         </p>
       )}
     </div>

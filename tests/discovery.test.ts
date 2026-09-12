@@ -23,6 +23,13 @@ import {
   extractImages,
   validateSeo,
 } from "../src/convex/quality.ts";
+import type { DiscoveryPage } from "../src/convex/testgen.ts";
+import {
+  generatePlaywrightDraft,
+  generateReport,
+  generateTestCases,
+  resetIds,
+} from "../src/convex/testgen.ts";
 
 /* ------------------------------------------------------------------ */
 /* URL handling (FR-005)                                               */
@@ -176,8 +183,8 @@ describe("extractComponents", () => {
 
 describe("extractForms", () => {
   const html = `<form action="/login" method="POST">
-      <input type="email" required>
-      <input type="password" minlength="8" pattern="[A-Za-z]+">
+      <input type="email" name="email" required>
+      <input type="password" name="password" minlength="8" pattern="[A-Za-z]+">
       <label for="email">Email</label>
     </form>`;
 
@@ -191,6 +198,12 @@ describe("extractForms", () => {
     assert.equal(f.requiredFields, 1);
     assert.equal(f.hasValidation, true);
     assert.equal(f.hasLabels, true);
+  });
+
+  it("captures field names for automation selectors", () => {
+    const forms = extractForms(html);
+    const f = forms[0] as { fieldNames: string[] };
+    assert.deepEqual(f.fieldNames, ["email", "password"]);
   });
 });
 
@@ -394,7 +407,7 @@ describe("analyzePage", () => {
   const html = `<html lang="en"><head><title>Store</title></head><body>
     <h1>Store</h1>
     <nav><a href="/checkout">Checkout</a></nav>
-    <form action="/buy" method="post"><input type="text" required></form>
+    <form action="/buy" method="post"><input type="text" name="sku" required></form>
     <button>Buy now</button>
     <a href="/cart">Cart</a><a href="https://cdn.example.com/img.png">img</a>
   </body></html>`;
@@ -421,5 +434,133 @@ describe("analyzePage", () => {
     assert.equal(page.headings.h1, 1);
     assert.ok(page.links.some((l) => l.href === "https://example.com/cart"));
     assert.ok(page.links.some((l) => l.href === "https://cdn.example.com/img.png"));
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Test generation (Phase 2 · test design & automation)                */
+/* ------------------------------------------------------------------ */
+
+const P1: DiscoveryPage = {
+  url: "https://example.com/login",
+  title: "Login",
+  headings: { h1: 1, h2: 0, headline: "Sign in" },
+  forms: [
+    {
+      action: "/auth/validate",
+      method: "post",
+      fields: 2,
+      requiredFields: 2,
+      hasValidation: true,
+      hasLabels: true,
+      fieldNames: ["username", "password"],
+    },
+  ],
+  tables: [],
+  navigation: {
+    sections: [
+      { section: "nav", links: [{ href: "https://example.com/pricing", text: "Pricing" }] },
+    ],
+    breadcrumb: false,
+  },
+};
+
+const P2: DiscoveryPage = {
+  url: "https://example.com/admin/users",
+  title: "Users",
+  headings: { h1: 0, h2: 2, headline: null },
+  forms: [],
+  tables: [{ headerCells: 3, rows: 6, sortable: true, filterable: true }],
+  navigation: { sections: [] },
+};
+
+describe("generateTestCases", () => {
+  it("derives cases from forms, tables, navigation and headings", () => {
+    resetIds();
+    const cases = generateTestCases([P1, P2]);
+    // P1: 1 submit + 1 empty-required + 1 navigation = 3
+    // P2: 1 render + 1 sort + 1 missing-H1 = 3
+    assert.equal(cases.length, 6);
+    assert.ok(cases.every((c) => c.id.startsWith("TC-")));
+    assert.ok(cases.every((c) => c.steps.length > 0 && c.expected.length > 0));
+    assert.ok(cases.every((c) => c.source.page === P1.url || c.source.page === P2.url));
+  });
+
+  it("emits negative validation cases for required fields", () => {
+    const cases = generateTestCases([P1]);
+    const negative = cases.find((c) => c.type === "negative");
+    assert.ok(negative);
+    assert.equal(negative.priority, "high");
+    assert.ok(negative.title.includes("Reject empty required fields"));
+  });
+
+  it("emits sorting cases only for sortable tables", () => {
+    const cases = generateTestCases([P2]);
+    assert.ok(cases.some((c) => c.title.includes("Sort table column")));
+  });
+
+  it("emits an accessibility case when a page lacks an H1", () => {
+    const cases = generateTestCases([P2]);
+    const a11y = cases.find((c) => c.type === "accessibility");
+    assert.ok(a11y);
+    assert.ok(a11y.title.includes("Add H1 heading"));
+  });
+
+  it("does not emit accessibility cases when an H1 exists", () => {
+    const cases = generateTestCases([P1]);
+    assert.ok(!cases.some((c) => c.type === "accessibility"));
+  });
+});
+
+describe("generatePlaywrightDraft", () => {
+  it("drafts form, navigation and table specs with real selectors", () => {
+    const draft = generatePlaywrightDraft([P1, P2]);
+    assert.equal(draft.framework, "playwright");
+    assert.equal(draft.specs.length, 3);
+    assert.ok(draft.specs[0]!.includes(`page.goto("${P1.url}")`));
+    assert.ok(draft.specs[0]!.includes(`page.fill('[name="username"]'`));
+    assert.ok(draft.specs[1]!.includes(`page.click('text="Pricing"')`));
+    assert.ok(draft.specs[2]!.includes(`page.goto("${P2.url}")`));
+  });
+
+  it("returns an empty draft for pages without interactive elements", () => {
+    const draft = generatePlaywrightDraft([
+      { url: "https://example.com/about", title: "About", forms: [], tables: [] },
+    ]);
+    assert.equal(draft.specs.length, 0);
+  });
+});
+
+describe("generateReport", () => {
+  it("summarizes coverage, SEO, broken links and duplicates", () => {
+    resetIds();
+    const cases = generateTestCases([P1, P2]);
+    const report = generateReport({
+      pages: [P1, P2],
+      testCases: cases,
+      brokenLinks: [{ url: "https://example.com/missing", status: 404 }],
+      duplicates: [["https://a.com", "https://b.com"]],
+      seoScores: [80, 90],
+    });
+    assert.ok(report.headline.includes("2 page(s) mapped"));
+    assert.ok(report.headline.includes(`${cases.length} test case(s)`));
+    assert.ok(report.headline.includes("avg SEO 85/100"));
+    const seo = report.blocks.find((b) => b.title === "SEO health");
+    assert.ok(seo?.detail.includes("85/100"));
+    const broken = report.blocks.find((b) => b.title === "Broken links");
+    assert.ok(broken?.detail.includes("404"));
+    const dup = report.blocks.find((b) => b.title === "Duplicate content");
+    assert.ok(dup?.detail.includes("https://a.com = https://b.com"));
+  });
+
+  it("reports a failed discovery for zero pages", () => {
+    const report = generateReport({
+      pages: [],
+      testCases: [],
+      brokenLinks: [],
+      duplicates: [],
+      seoScores: [],
+    });
+    assert.ok(report.headline.includes("Discovery failed"));
   });
 });

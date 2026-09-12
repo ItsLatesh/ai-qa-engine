@@ -20,7 +20,12 @@ export const listScans = query({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .order("desc")
       .take(25);
-    return scans;
+    // Lean rows: the artifacts JSON (full crawl payload) is heavy and only
+    // needed by the per-scan results viewer (getScan).
+    return scans.map((scan) => {
+      const { artifacts: _artifacts, ...rest } = scan;
+      return rest;
+    });
   },
 });
 

@@ -20,16 +20,24 @@ import {
   extractImages,
   validateSeo,
 } from "./quality";
+import {
+  generatePlaywrightDraft,
+  generateReport,
+  generateTestCases,
+  type DiscoveryForm,
+  type DiscoveryPage,
+  type NavSection,
+} from "./testgen";
 
 /*
  * JantleQA.ai — Phase 1 Discovery Engine (PRD 1.0 / SDS v1.0)
  *
  * Deterministic orchestration over the pure parsers in discovery.ts,
- * markdown.ts and quality.ts. The engine understands a web application
- * from a QA perspective: pages, navigation, components, forms, tables,
- * metadata, Markdown, SEO, images, code blocks, broken links and
- * duplicate content — producing the machine-readable artifacts later
- * phases consume (Firecrawl/Crawl4AI-style subsystem).
+ * markdown.ts, quality.ts and testgen.ts. The engine understands a web
+ * application from a QA perspective: pages, navigation, components, forms,
+ * tables, metadata, Markdown, SEO, images, code blocks, broken links,
+ * duplicate content — then derives test cases, Playwright automation drafts
+ * and a summary report (Phase 2 generators, ADR-006 artifact-first).
  */
 
 const DEFAULT_MAX_PAGES = 30;
@@ -358,14 +366,14 @@ export const runCrawl = action({
     const pages = [...visited.values()] as {
       url: string;
       depth: number;
-      title: string;
+      title: string | null;
       status: number;
       meta: Record<string, string>;
       components: Record<string, number | string[] | boolean>;
       forms: Record<string, unknown>[];
       buttons: Record<string, unknown>[];
       tables: Record<string, unknown>[];
-      navigation: Record<string, unknown>;
+      navigation: { sections: NavSection[]; breadcrumb: boolean };
       links: { href: string; text: string }[];
       headings: Record<string, unknown>;
       markdown?: string;
@@ -404,8 +412,37 @@ export const runCrawl = action({
     if (duplicates.length > 0) issues.push(`${duplicates.length} duplicate content group(s)`);
     if (brokenLinks.length > 0) issues.push(`${brokenLinks.length} broken or unreachable link(s)`);
 
+    // ---- Phase 2 generators (deterministic, artifact-first) ----
+    const genPages: DiscoveryPage[] = pages.map((p) => ({
+      url: p.url,
+      title: p.title,
+      headings: {
+        h1: Number(p.headings.h1) || 0,
+        h2: Number(p.headings.h2) || 0,
+        headline: (p.headings.headline as string | null) ?? null,
+      },
+      forms: p.forms as unknown as DiscoveryForm[],
+      tables: p.tables as unknown as DiscoveryPage["tables"],
+      navigation: p.navigation,
+    }));
+    const generatedCases = generateTestCases(genPages);
+    const playwrightDraft = generatePlaywrightDraft(genPages);
+    const report = generateReport({
+      pages: genPages,
+      testCases: generatedCases,
+      brokenLinks,
+      duplicates: duplicates.map((d) => d.urls),
+      seoScores: pages.map((p) => p.seo?.score ?? 0),
+    });
+
+    // Keep a numeric metric in sync with the structured cases.
     const testCases =
-      totalForms * 4 + totalTables * 2 + Math.round(totalButtons / 3) + Math.round(totalInputs / 5);
+      generatedCases.length > 0
+        ? generatedCases.length
+        : totalForms * 4 +
+          totalTables * 2 +
+          Math.round(totalButtons / 3) +
+          Math.round(totalInputs / 5);
     const coverage = attempted > 0 ? Math.round((pages.length / attempted) * 100) : 0;
     const riskScore = Number(
       Math.min(0.95, 0.12 + (issues.length / Math.max(pages.length, 1)) * 0.2).toFixed(2),
@@ -466,6 +503,9 @@ export const runCrawl = action({
       "duplicates": duplicates,
       "forms": pages.flatMap((p) => p.forms.map((f) => ({ page: p.url, ...f }))).slice(0, 50),
       "tables": pages.flatMap((p) => p.tables.map((t) => ({ page: p.url, ...t }))).slice(0, 50),
+      "test-cases": generatedCases,
+      "playwright-draft": playwrightDraft,
+      "report": report,
       "issues": issues,
       "logs": log,
     };
@@ -476,6 +516,7 @@ export const runCrawl = action({
         (duplicates.length > 0 ? ` · ${duplicates.length} duplicates` : "") +
         (avgSeoScore > 0 ? ` · avg SEO ${avgSeoScore}` : ""),
     );
+    push(`playwright draft: ${playwrightDraft.specs.length} spec(s) ready for review`);
     await ctx.runMutation(api.scans.completeScan, {
       scanId,
       pagesDiscovered: pages.length,

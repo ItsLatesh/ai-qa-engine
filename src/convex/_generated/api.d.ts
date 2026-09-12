@@ -16,6 +16,7 @@ import type * as http from "../http.js";
 import type * as markdown from "../markdown.js";
 import type * as quality from "../quality.js";
 import type * as scans from "../scans.js";
+import type * as testgen from "../testgen.js";
 import type * as users from "../users.js";
 
 import type {
@@ -33,6 +34,7 @@ declare const fullApi: ApiFromModules<{
   markdown: typeof markdown;
   quality: typeof quality;
   scans: typeof scans;
+  testgen: typeof testgen;
   users: typeof users;
 }>;
 

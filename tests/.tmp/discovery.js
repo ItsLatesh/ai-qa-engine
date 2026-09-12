@@ -153,7 +153,7 @@ export function extractComponents(html) {
         shadowDom: html.includes("shadowroot") || hasClassToken(classes, "shadow") ? 1 : 0,
     };
 }
-/** Extract form detail per FR-009. */
+/** Extract form detail per FR-009 (incl. field names for automation). */
 export function extractForms(html) {
     const forms = [];
     const re = /<form\b[^>]*>([\s\S]*?)<\/form>/gi;
@@ -161,13 +161,21 @@ export function extractForms(html) {
     while ((m = re.exec(html)) && forms.length < 40) {
         const tag = m[0];
         const body = m[1];
-        const fields = (body.match(/<(input|select|textarea)\b/gi) ?? []).length;
+        const fieldTags = [...body.matchAll(/<(input|select|textarea)\b[^>]*>/gi)];
+        const fields = fieldTags.length;
         const required = (body.match(/\brequired\b/gi) ?? []).length;
+        const fieldNames = [
+            ...new Set(fieldTags
+                .map((t) => (t[0] !== undefined ? attrValue(t[0], "name") : null))
+                .filter((n) => Boolean(n))
+                .slice(0, 25)),
+        ];
         forms.push({
             action: attrValue(tag, "action") ?? null,
             method: (attrValue(tag, "method") ?? "get").toLowerCase(),
             fields,
             requiredFields: required,
+            fieldNames,
             hasValidation: body.includes("pattern") || body.includes("minlength"),
             hasLabels: (body.match(/<label\b/gi) ?? []).length > 0,
         });
