@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as auth_emailOtp from "../auth/emailOtp.js";
+import type * as automation from "../automation.js";
 import type * as crawl from "../crawl.js";
 import type * as discovery from "../discovery.js";
 import type * as http from "../http.js";
@@ -28,6 +29,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   "auth/emailOtp": typeof auth_emailOtp;
+  automation: typeof automation;
   crawl: typeof crawl;
   discovery: typeof discovery;
   http: typeof http;

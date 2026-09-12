@@ -21,24 +21,23 @@ import {
   validateSeo,
 } from "./quality";
 import {
-  generatePlaywrightDraft,
-  generateReport,
   generateTestCases,
   type DiscoveryForm,
   type DiscoveryPage,
   type NavSection,
 } from "./testgen";
+import { generatePlaywrightDraft, generateReport } from "./automation";
 
 /*
  * JantleQA.ai — Phase 1 Discovery Engine (PRD 1.0 / SDS v1.0)
  *
  * Deterministic orchestration over the pure parsers in discovery.ts,
- * markdown.ts, quality.ts and testgen.ts. The engine understands a web
- * application from a QA perspective: pages, navigation, components, forms,
- * tables, metadata, Markdown, SEO, images, code blocks, broken links,
- * duplicate content — then derives test cases (capacity contract:
- * 1,000–2,000 per page), Playwright automation drafts and a summary
- * report (ADR-006 artifact-first).
+ * markdown.ts, quality.ts, testgen.ts and automation.ts. The engine
+ * understands a web application from a QA perspective: pages, navigation,
+ * components, forms, tables, metadata, Markdown, SEO, images, code blocks,
+ * broken links, duplicate content — then derives test cases (capacity
+ * contract: 1,000–2,000 per page), Playwright automation drafts and a
+ * summary report (ADR-006 artifact-first).
  */
 
 const DEFAULT_MAX_PAGES = 30;

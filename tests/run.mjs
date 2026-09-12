@@ -5,9 +5,9 @@
  * crashes on ESM builtin imports) and Node's --experimental-strip-types only
  * applies to the entry file, not imported .ts modules. This runner therefore
  * transpiles the pure-TS engine modules (discovery / markdown / quality /
- * testgen) and the test file with the TypeScript compiler API (already
- * installed), rewrites the import specifiers, and executes the compiled JS
- * with Node's built-in test runner.
+ * testgen / automation) and the test files with the TypeScript compiler API
+ * (already installed), rewrites the import specifiers, and executes the
+ * compiled JS with Node's built-in test runner.
  *
  * Sandbox notes:
  * - Spawning `process.execPath` directly can return status 127 and pipe /
@@ -46,30 +46,42 @@ rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
 // Engine modules are import-free — safe to transpile as-is.
-// testgen.ts keeps its types in-file (zero runtime imports), so it also
-// transpiles to import-free JS.
+// testgen.ts keeps its types in-file; automation.ts is import-free too.
 const modules = [
   { src: "src/convex/discovery.ts", out: "discovery.js" },
   { src: "src/convex/markdown.ts", out: "markdown.js" },
   { src: "src/convex/quality.ts", out: "quality.js" },
   { src: "src/convex/testgen.ts", out: "testgen.js" },
+  { src: "src/convex/automation.ts", out: "automation.js" },
 ];
 for (const m of modules) {
   writeFileSync(join(outDir, m.out), transpile(m.src));
 }
 
-// The test file imports the modules; rewrite those specifiers to the
-// compiled siblings so Node's ESM loader can resolve them.
-let testJs = transpile("tests/discovery.test.ts");
-testJs = testJs.replaceAll("../src/convex/discovery.ts", "./discovery.js");
-testJs = testJs.replaceAll("../src/convex/markdown.ts", "./markdown.js");
-testJs = testJs.replaceAll("../src/convex/quality.ts", "./quality.js");
-testJs = testJs.replaceAll("../src/convex/testgen.ts", "./testgen.js");
-writeFileSync(join(outDir, "discovery.test.js"), testJs);
+// Test files import the modules; rewrite those specifiers to the compiled
+// siblings so Node's ESM loader can resolve them.
+const specRewrites = [
+  ["../src/convex/discovery.ts", "./discovery.js"],
+  ["../src/convex/markdown.ts", "./markdown.js"],
+  ["../src/convex/quality.ts", "./quality.js"],
+  ["../src/convex/testgen.ts", "./testgen.js"],
+  ["../src/convex/automation.ts", "./automation.js"],
+];
+const testFiles = ["discovery.test.ts", "testgen.test.ts"];
+const compiledTests = [];
+for (const tf of testFiles) {
+  let js = transpile(join("tests", tf));
+  for (const [from, to] of specRewrites) {
+    js = js.replaceAll(from, to);
+  }
+  const out = tf.replace(/\.ts$/, ".js");
+  writeFileSync(join(outDir, out), js);
+  compiledTests.push(join(outDir, out));
+}
 
 const resultFile = join(outDir, "result.txt");
 
-console.log("Running JantleQA discovery tests...");
+console.log("Running JantleQA engine tests...");
 
 // Run through the shell so the sandbox's node wrapper handles the child
 // processes the way an interactive terminal would. Hard timeout guards
@@ -78,20 +90,21 @@ console.log("Running JantleQA discovery tests...");
 let output = "";
 try {
   output = execSync(
-    `node --test "${join(outDir, "discovery.test.js")}" 2>&1`,
-    { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024 },
+    `node --test ${compiledTests.map((f) => `"${f}"`).join(" ")} 2>&1`,
+    { cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 20 * 1024 * 1024 },
   );
 } catch (err) {
   output = `${err.stdout ?? ""}\n${err.stderr ?? ""}`;
 }
 
 writeFileSync(resultFile, output);
-process.stdout.write(output);
+process.stdout.write(output.split("\n").slice(-25).join("\n"));
 
 // Parse the test-runner output for failures (spec + TAP formats).
 const specFailures = (output.match(/^Test ".*" failed:/gm) ?? []).length;
 const tapFailures = (output.match(/^(not ok \d+)/gm) ?? []).length;
 const failSummary = (output.match(/^# fail (\d+)/m) ?? [])[1];
+const passSummary = (output.match(/^# pass (\d+)/m) ?? [])[1];
 
 const totalFailures = specFailures || tapFailures || (failSummary !== undefined ? Number(failSummary) : 0);
 
@@ -99,4 +112,4 @@ if (totalFailures > 0) {
   process.stderr.write(`\n${totalFailures} test(s) failed — see result.txt\n`);
   process.exit(1);
 }
-console.log("\nAll discovery tests passed.");
+console.log(`\nAll engine tests passed (${passSummary ?? "?"} pass, 0 fail).`);
